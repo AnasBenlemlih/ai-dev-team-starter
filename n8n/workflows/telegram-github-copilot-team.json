@@ -1,0 +1,176 @@
+{
+  "name": "AI Dev Team - Telegram + GitHub Copilot",
+  "nodes": [
+    {
+      "parameters": {
+        "updates": ["message"],
+        "additionalFields": {}
+      },
+      "id": "1a2b3c4d-1111-4aaa-8bbb-111111111111",
+      "name": "Telegram Trigger",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.1,
+      "position": [240, 300],
+      "webhookId": "ai-dev-team-telegram-trigger",
+      "credentials": {
+        "telegramApi": {
+          "id": "REPLACE_AFTER_IMPORT",
+          "name": "Telegram Bot API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// SECURITY: replace [] with your numeric Telegram chat ID(s) before activating.\nconst ALLOWED_CHAT_IDS = [];\nconst update = $input.first().json;\nconst message = update.message ?? update.edited_message ?? {};\nconst chatId = message.chat?.id;\nconst text = (message.text ?? '').trim();\nconst allowed = ALLOWED_CHAT_IDS.map(String).includes(String(chatId));\nif (!allowed) return [{ json: { route: 'denied', chatId, text: 'Accès refusé. Configure ton identifiant Telegram dans le nœud Parse Telegram Command.' } }];\nconst agentNames = ['scrum-master','tech-lead','backend-developer','frontend-developer','qa-engineer','code-reviewer','devops'];\nlet m;\nif (text === '/help' || text === '/start') return [{json:{route:'help',chatId}}];\nif ((m = text.match(/^\\/plan\\s+([A-Za-z0-9_.-]+)\\/([A-Za-z0-9_.-]+)\\s*\\|\\s*([\\s\\S]+)$/))) {\n  const [_, owner, repo, request] = m;\n  return [{json:{route:'plan',chatId,owner,repo,agent:'product-owner',prompt:`Act as the Product Owner for this repository. Inspect the repository and create a clear product plan for this request: ${request}. Include user stories, business rules, Given/When/Then acceptance criteria, assumptions, open questions, dependencies, security/privacy considerations, and out-of-scope items. Do not implement application code. Save the plan in docs/ai-plans/ and open a pull request. Do not merge.`}}];\n}\nif ((m = text.match(/^\\/run\\s+([A-Za-z0-9_.-]+)\\/([A-Za-z0-9_.-]+)\\s+([a-z0-9-]+)\\s*\\|\\s*([\\s\\S]+)$/))) {\n  const [_, owner, repo, agent, request] = m;\n  if (!agentNames.includes(agent)) return [{json:{route:'invalid',chatId,reason:`Agent inconnu. Agents autorisés : ${agentNames.join(', ')}`}}];\n  return [{json:{route:'run',chatId,owner,repo,agent,prompt:`You are the ${agent} for this repository. Inspect the repository, follow .github/copilot-instructions.md and your custom agent profile, and perform this task: ${request}. Make only scoped changes, run relevant checks, summarize exact results, and open a pull request. Never merge or deploy.`}}];\n}\nif ((m = text.match(/^\\/status\\s+([A-Za-z0-9_.-]+)\\/([A-Za-z0-9_.-]+)\\s+([0-9a-fA-F-]{20,})$/))) {\n  const [_, owner, repo, taskId] = m;\n  return [{json:{route:'status',chatId,owner,repo,taskId}}];\n}\nreturn [{json:{route:'invalid',chatId,reason:'Format invalide. Utilise /help pour afficher les commandes.'}}];"
+      },
+      "id": "2b3c4d5e-2222-4bbb-8ccc-222222222222",
+      "name": "Parse Telegram Command",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {"conditions":{"options":{"caseSensitive":true,"leftValue":"","typeValidation":"strict","version":2},"conditions":[{"leftValue":"={{ $json.route }}","rightValue":"plan","operator":{"type":"string","operation":"equals"}}],"combinator":"and"},"renameOutput":true,"outputKey":"plan"},
+            {"conditions":{"options":{"caseSensitive":true,"leftValue":"","typeValidation":"strict","version":2},"conditions":[{"leftValue":"={{ $json.route }}","rightValue":"run","operator":{"type":"string","operation":"equals"}}],"combinator":"and"},"renameOutput":true,"outputKey":"run"},
+            {"conditions":{"options":{"caseSensitive":true,"leftValue":"","typeValidation":"strict","version":2},"conditions":[{"leftValue":"={{ $json.route }}","rightValue":"status","operator":{"type":"string","operation":"equals"}}],"combinator":"and"},"renameOutput":true,"outputKey":"status"},
+            {"conditions":{"options":{"caseSensitive":true,"leftValue":"","typeValidation":"strict","version":2},"conditions":[{"leftValue":"={{ $json.route }}","rightValue":"help","operator":{"type":"string","operation":"equals"}}],"combinator":"and"},"renameOutput":true,"outputKey":"help"},
+            {"conditions":{"options":{"caseSensitive":true,"leftValue":"","typeValidation":"strict","version":2},"conditions":[{"leftValue":"={{ $json.route }}","rightValue":"denied","operator":{"type":"string","operation":"equals"}}],"combinator":"and"},"renameOutput":true,"outputKey":"denied"}
+          ]
+        },
+        "options": {"fallbackOutput":"extra"}
+      },
+      "id": "3c4d5e6f-3333-4ccc-8ddd-333333333333",
+      "name": "Route Command",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://api.github.com/agents/repos/' + $json.owner + '/' + $json.repo + '/tasks' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {"parameters":[{"name":"Accept","value":"application/vnd.github+json"},{"name":"X-GitHub-Api-Version","value":"2022-11-28"}]},
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { prompt: $json.prompt, base_ref: 'main', custom_agent: $json.agent, create_pull_request: true } }}",
+        "options": {"timeout": 30000}
+      },
+      "id": "4d5e6f70-4444-4ddd-8eee-444444444444",
+      "name": "Start Product Owner Task",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [940, 80],
+      "credentials": {"httpHeaderAuth":{"id":"REPLACE_AFTER_IMPORT","name":"GitHub Copilot API"}}
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://api.github.com/agents/repos/' + $('Parse Telegram Command').item.json.owner + '/' + $('Parse Telegram Command').item.json.repo + '/tasks' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {"parameters":[{"name":"Accept","value":"application/vnd.github+json"},{"name":"X-GitHub-Api-Version","value":"2022-11-28"}]},
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { prompt: $('Parse Telegram Command').item.json.prompt, base_ref: 'main', custom_agent: $('Parse Telegram Command').item.json.agent, create_pull_request: true } }}",
+        "options": {"timeout": 30000}
+      },
+      "id": "5e6f7081-5555-4eee-8fff-555555555555",
+      "name": "Start Selected Agent Task",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [940, 240],
+      "credentials": {"httpHeaderAuth":{"id":"REPLACE_AFTER_IMPORT","name":"GitHub Copilot API"}}
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'https://api.github.com/agents/repos/' + $json.owner + '/' + $json.repo + '/tasks/' + $json.taskId }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {"parameters":[{"name":"Accept","value":"application/vnd.github+json"},{"name":"X-GitHub-Api-Version","value":"2022-11-28"}]},
+        "options": {"timeout": 30000}
+      },
+      "id": "6f708192-6666-4fff-9000-666666666666",
+      "name": "Get Copilot Task Status",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [940, 400],
+      "credentials": {"httpHeaderAuth":{"id":"REPLACE_AFTER_IMPORT","name":"GitHub Copilot API"}}
+    },
+    {
+      "parameters": {"chatId":"={{ $('Parse Telegram Command').item.json.chatId }}","text":"={{ '🧠 Plan PO lancé avec Copilot.\\nTask ID: ' + $json.id + '\\nÉtat: ' + $json.state + '\\nSuivi: ' + ($json.html_url || $json.url || 'voir les tâches Copilot dans GitHub') }}","additionalFields":{"appendAttribution":false}},
+      "id": "708192a3-7777-4000-8111-777777777777",
+      "name": "Reply Plan Started",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [1200, 80],
+      "credentials": {"telegramApi":{"id":"REPLACE_AFTER_IMPORT","name":"Telegram Bot API"}}
+    },
+    {
+      "parameters": {"chatId":"={{ $('Parse Telegram Command').item.json.chatId }}","text":"={{ '🤖 Agent ' + $('Parse Telegram Command').item.json.agent + ' lancé.\\nTask ID: ' + $json.id + '\\nÉtat: ' + $json.state + '\\nSuivi: ' + ($json.html_url || $json.url || 'voir les tâches Copilot dans GitHub') }}","additionalFields":{"appendAttribution":false}},
+      "id": "8192a3b4-8888-4111-8222-888888888888",
+      "name": "Reply Agent Started",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [1200, 240],
+      "credentials": {"telegramApi":{"id":"REPLACE_AFTER_IMPORT","name":"Telegram Bot API"}}
+    },
+    {
+      "parameters": {"chatId":"={{ $('Parse Telegram Command').item.json.chatId }}","text":"={{ '📊 État Copilot: ' + ($json.state || 'inconnu') + '\\nTask: ' + ($json.name || $json.id || '') + '\\nLien: ' + ($json.html_url || $json.url || 'non disponible') }}","additionalFields":{"appendAttribution":false}},
+      "id": "92a3b4c5-9999-4222-8333-999999999999",
+      "name": "Reply Task Status",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [1200, 400],
+      "credentials": {"telegramApi":{"id":"REPLACE_AFTER_IMPORT","name":"Telegram Bot API"}}
+    },
+    {
+      "parameters": {"chatId":"={{ $json.chatId }}","text":"Commandes disponibles:\\n/plan OWNER/REPO | description\\n/run OWNER/REPO AGENT | tâche\\n/status OWNER/REPO TASK_ID\\n\\nAgents: scrum-master, tech-lead, backend-developer, frontend-developer, qa-engineer, code-reviewer, devops\\n\\nAprès chaque PR, vérifie et approuve manuellement dans GitHub avant de lancer l'étape suivante.","additionalFields":{"appendAttribution":false}},
+      "id": "a3b4c5d6-aaaa-4333-8444-aaaaaaaaaaaa",
+      "name": "Reply Help",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [940, 560],
+      "credentials": {"telegramApi":{"id":"REPLACE_AFTER_IMPORT","name":"Telegram Bot API"}}
+    },
+    {
+      "parameters": {"chatId":"={{ $json.chatId }}","text":"={{ $json.text || $json.reason || 'Accès refusé.' }}","additionalFields":{"appendAttribution":false}},
+      "id": "b4c5d6e7-bbbb-4444-8555-bbbbbbbbbbbb",
+      "name": "Reply Denied",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [940, 720],
+      "credentials": {"telegramApi":{"id":"REPLACE_AFTER_IMPORT","name":"Telegram Bot API"}}
+    },
+    {
+      "parameters": {"chatId":"={{ $json.chatId }}","text":"={{ $json.reason || 'Format invalide. Envoie /help.' }}","additionalFields":{"appendAttribution":false}},
+      "id": "c5d6e7f8-cccc-4555-8666-cccccccccccc",
+      "name": "Reply Invalid Command",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [940, 880],
+      "credentials": {"telegramApi":{"id":"REPLACE_AFTER_IMPORT","name":"Telegram Bot API"}}
+    }
+  ],
+  "connections": {
+    "Telegram Trigger": {"main":[[{"node":"Parse Telegram Command","type":"main","index":0}]]},
+    "Parse Telegram Command": {"main":[[{"node":"Route Command","type":"main","index":0}]]},
+    "Route Command": {"main":[[{"node":"Start Product Owner Task","type":"main","index":0}],[{"node":"Start Selected Agent Task","type":"main","index":0}],[{"node":"Get Copilot Task Status","type":"main","index":0}],[{"node":"Reply Help","type":"main","index":0}],[{"node":"Reply Denied","type":"main","index":0}],[{"node":"Reply Invalid Command","type":"main","index":0}]]},
+    "Start Product Owner Task": {"main":[[{"node":"Reply Plan Started","type":"main","index":0}]]},
+    "Start Selected Agent Task": {"main":[[{"node":"Reply Agent Started","type":"main","index":0}]]},
+    "Get Copilot Task Status": {"main":[[{"node":"Reply Task Status","type":"main","index":0}]]}
+  },
+  "active": false,
+  "settings": {"executionOrder":"v1","saveManualExecutions":true},
+  "versionId": "d6e7f809-cccc-4666-8777-dddddddddddd",
+  "meta": {"templateCredsSetupCompleted": false},
+  "tags": []
+}
