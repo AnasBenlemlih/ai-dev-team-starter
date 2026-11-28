@@ -32,7 +32,9 @@ function evaluate(expression, json) {
 }
 
 const parse = text => runCode(config, command(text), undefined, configure)[0].json;
-const target = { chatId, repo };
+const target = { chatId, repo, agent: null };
+const agentNames = ['product-owner', 'scrum-master', 'tech-lead', 'backend-developer',
+  'frontend-developer', 'qa-engineer', 'code-reviewer', 'devops'];
 const issue = { title: 'Update the guide', body: 'Add a configuration example.' };
 const completion = (content, finish_reason = 'stop') => ({
   statusCode: 200,
@@ -77,7 +79,9 @@ test('drops a command unless it comes from the configured user in a private chat
 test('rejects invalid commands, non-allowlisted repositories, and oversized text before inference', () => {
   for (const text of ['/start', `/new ${repo} |   `, '/new example/other | Hello',
     '/new example/../other | Hello', '/new example/docs-test?secret=x | Hello',
-    `/new ${repo} | ${'a'.repeat(2001)}`]) {
+    `/new ${repo} | ${'a'.repeat(2001)}`, `/new ${repo} hacker | Hello`,
+    `/new ${repo} constructor | Hello`, `/new ${repo} tech-lead extra | Hello`,
+    '/new example/other tech-lead | Hello']) {
     const result = parse(text);
     assert.equal(result.submit, false, text.slice(0, 100));
     assert.equal(result.chatId, chatId);
@@ -91,6 +95,8 @@ test('builds the OpenAI-compatible request from only the authorized description'
   assert.deepEqual(parsed, {
     chatId,
     repo: 'EXAMPLE/docs-test',
+    agent: null,
+    roleHint: '',
     request: 'First line\nSecond line',
     modelId: 'auto',
     submit: true,
@@ -101,8 +107,44 @@ test('builds the OpenAI-compatible request from only the authorized description'
   assert.equal(body.model, 'auto');
   assert.equal(body.stream, false);
   assert.deepEqual(body.messages[1], { role: 'user', content: parsed.request });
+  assert.doesNotMatch(body.messages[0].content, /agent Copilot/);
   assert.ok(!JSON.stringify(body).includes(parsed.repo));
   assert.ok(!JSON.stringify(body).includes(String(chatId)));
+});
+
+test('accepts every agent from .github/agents and adds its role to the prompt', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const files = fs.readdirSync(path.join(__dirname, '../../.github/agents'))
+    .filter(file => file.endsWith('.agent.md')).map(file => file.slice(0, -'.agent.md'.length));
+  assert.deepEqual([...files].sort(), [...agentNames].sort());
+  for (const agent of agentNames) {
+    const parsed = parse(`/new ${repo} ${agent.toUpperCase()} | Hello`);
+    assert.equal(parsed.submit, true);
+    assert.equal(parsed.agent, agent);
+    assert.ok(parsed.roleHint.length > 0);
+    const system = evaluate(byName.get(ai).parameters.jsonBody, parsed).messages[0].content;
+    assert.ok(system.includes(`agent Copilot ${agent}.`));
+    assert.ok(system.includes(parsed.roleHint));
+  }
+});
+
+test('assigns the issue to Copilot with the selected custom agent', () => {
+  const withAgent = { ...target, agent: 'backend-developer' };
+  const [item] = runCode(validate, completion(JSON.stringify(issue)), withAgent);
+  assert.deepEqual(item.json, { ...withAgent, ...issue, ready: true });
+  assert.deepEqual(evaluate(byName.get(github).parameters.jsonBody, item.json), {
+    ...issue,
+    assignees: ['copilot-swe-agent[bot]'],
+    agent_assignment: { target_repo: repo, custom_agent: 'backend-developer' },
+  });
+
+  const result = response => runCode(report, response, withAgent)[0].json.replyText;
+  assert.match(result({ statusCode: 201, body: { number: 7, assignees: [{ login: 'Copilot' }] } }),
+    /confiée à Copilot \(agent backend-developer\)[\s\S]*issues\/7/);
+  assert.match(result({ statusCode: 201, body: { number: 7, assignees: [] } }),
+    /Copilot n’apparaît pas[\s\S]*backend-developer\.agent\.md/);
+  assert.match(result({ statusCode: 403 }), /HTTP 403[\s\S]*Pull requests/);
 });
 
 test('accepts JSON and JSON fenced in Markdown without using any model-supplied repo or chat ID', () => {

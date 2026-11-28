@@ -15,7 +15,7 @@ The starter deliberately does not pretend that PO/Scrum/Tech Lead are independen
 - `.github/copilot-instructions.md`: repository-wide guardrails.
 - `.github/agents/*.agent.md`: PO, Scrum Master, Tech Lead, Backend, Frontend, QA, Reviewer, DevOps.
 - `n8n/workflows/telegram-github-copilot-team.json`: importable Telegram command router.
-- [`telegram-github-freellmapi.json`](./n8n/workflows/telegram-github-freellmapi.json): alternative workflow for drafting and creating GitHub issues without Copilot.
+- [`telegram-github-freellmapi.json`](./n8n/workflows/telegram-github-freellmapi.json): alternative workflow that drafts GitHub issues with FreeLLMAPI and can assign them to a Copilot custom agent (works with Copilot Pro/Pro+).
 
 ## 1. Prerequisites
 
@@ -99,6 +99,24 @@ Examples:
 4. Dans **Configurer et filtrer**, renseigne `ALLOWED_TELEGRAM_USER_IDS` (exemple fictif : `[123456789]`) et `ALLOWED_REPOS` (exemple : `['owner/repo-test']`). Pour trouver ton identifiant sans service externe, lance le test de **Telegram Trigger**, envoie `/start` en privé au bot, puis lis `message.from.id` dans **Output**. Le trigger utilise le webhook HTTPS de n8n ; ne teste pas ce workflow tant qu'un autre workflow actif utilise le même bot.
 5. Teste le workflow complet et envoie `/new owner/repo-test | Ajouter un exemple de configuration à la documentation`. Le test complet crée une vraie issue et le bot te renvoie son lien. Après vérification, enregistre et publie le workflow.
 
-Seul le texte de la demande est transmis au fournisseur d'IA, pas le contenu du dépôt ni les credentials GitHub ou Telegram. N'envoie aucune information confidentielle dans la commande. Le modèle rédige le titre et la description ; il ne choisit pas le dépôt et ne lance pas Copilot, n'ouvre pas de PR et ne déploie rien.
+### Confier l'issue à un agent Copilot (Copilot Pro, Pro+, Business ou Enterprise)
+
+Ajoute le nom d'un agent de `.github/agents/` entre le dépôt et `|` :
+
+```text
+/new owner/repo-test backend-developer | Ajouter un endpoint de santé avec ses tests
+```
+
+Agents acceptés : `product-owner`, `scrum-master`, `tech-lead`, `backend-developer`, `frontend-developer`, `qa-engineer`, `code-reviewer`, `devops`. Le modèle rédige l'issue selon ce rôle. GitHub assigne l'issue à `copilot-swe-agent[bot]` avec `agent_assignment.custom_agent` (API des issues, en public preview). Copilot cloud agent travaille ensuite sur la tâche et ouvre une pull request à relire. Rien n'est fusionné ni déployé automatiquement. Sans nom d'agent, la commande crée seulement l'issue, comme avant.
+
+Prérequis :
+
+- Copilot cloud agent est activé pour ton compte et pour le dépôt.
+- Les fichiers `.github/agents/*.agent.md` sont sur la branche par défaut du dépôt cible.
+- Le token GitHub a, pour ce dépôt, **Metadata: Read** et **Actions, Contents, Issues, Pull requests: Read and write**.
+
+Le workflow Copilot `telegram-github-copilot-team.json` utilise l'API Agent tasks, réservée à Copilot Business et Enterprise. Avec Copilot Pro ou Pro+, utilise ce workflow avec un nom d'agent.
+
+Seul le texte de la demande est transmis au fournisseur d'IA, pas le contenu du dépôt ni les credentials GitHub ou Telegram. N'envoie aucune information confidentielle dans la commande. Le modèle rédige le titre et la description ; il ne choisit ni le dépôt ni l'agent, qui viennent uniquement de ta commande filtrée.
 
 Tests locaux sans API ni credentials (PowerShell) : `node --test n8n\tests\telegram-github-freellmapi.test.cjs`.
