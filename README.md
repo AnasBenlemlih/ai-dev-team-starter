@@ -4,7 +4,7 @@ Starter kit for a semi-autonomous workflow. Telegram is the command interface, n
 
 ## Important architecture choice
 
-This starter uses the **Copilot Cloud Agent REST API**, not a generic LLM endpoint. It creates a Copilot task against a GitHub repository and can request a pull request. The Agent Tasks API is currently documented as public preview and may change. The start-task endpoint requires a Copilot Business or Enterprise subscription in the REST reference and a fine-grained user token with **Agent tasks: read and write** permission. GitHub docs also describe cloud agent availability on paid plans; check the exact entitlement shown for your account and organization before relying on automation.
+The original workflow uses the **Copilot Cloud Agent REST API**. It creates a Copilot task against a GitHub repository and can request a pull request. The Agent Tasks API is currently documented as public preview and may change. The start-task endpoint requires a Copilot Business or Enterprise subscription in the REST reference and a fine-grained user token with **Agent tasks: read and write** permission. GitHub docs also describe cloud agent availability on paid plans; check the exact entitlement shown for your account and organization before relying on automation.
 
 The starter deliberately does not pretend that PO/Scrum/Tech Lead are independent always-on agents. They are specialized Copilot custom-agent profiles. n8n triggers one selected role at a time; the human approves each stage by issuing the next command. This is predictable and auditable.
 
@@ -15,6 +15,7 @@ The starter deliberately does not pretend that PO/Scrum/Tech Lead are independen
 - `.github/copilot-instructions.md`: repository-wide guardrails.
 - `.github/agents/*.agent.md`: PO, Scrum Master, Tech Lead, Backend, Frontend, QA, Reviewer, DevOps.
 - `n8n/workflows/telegram-github-copilot-team.json`: importable Telegram command router.
+- [`telegram-github-freellmapi.json`](./n8n/workflows/telegram-github-freellmapi.json): alternative workflow for drafting and creating GitHub issues without Copilot.
 
 ## 1. Prerequisites
 
@@ -89,3 +90,15 @@ Examples:
 - `404`: check owner/repository, repository access, and task ID.
 - Telegram does not trigger: ensure HTTPS webhook URL is reachable and only one Telegram Trigger is active for this bot.
 - Custom agent not found: merge `.github/agents/*.agent.md` into the default branch and use the exact filename without extension.
+
+## Alternative : Telegram → FreeLLMAPI → issue GitHub
+
+1. Dans [FreeLLMAPI](http://localhost:3001), ajoute la clé d'un fournisseur d'IA et assure-toi qu'un modèle est utilisable avec la route `auto`. Le workflow appelle `http://host.docker.internal:3001/v1/chat/completions` depuis n8n sous Docker Desktop. Ne publie pas FreeLLMAPI via ngrok.
+2. Dans n8n, importe [`telegram-github-freellmapi.json`](./n8n/workflows/telegram-github-freellmapi.json) via **Import from File**. Sélectionne ton credential **Telegram API** dans **Telegram Trigger** et **Repondre sur Telegram**.
+3. Crée deux credentials **Header Auth** distincts : `Authorization` avec `Bearer <clé unifiée FreeLLMAPI>` pour **Formater avec FreeLLMAPI**, et `Authorization` avec `Bearer <token GitHub>` pour **Creer une issue GitHub**. Utilise un token GitHub à permissions fines, limité au dépôt de test avec **Issues: Read and write**. Le dépôt doit accepter les issues.
+4. Dans **Configurer et filtrer**, renseigne `ALLOWED_TELEGRAM_USER_IDS` (exemple fictif : `[123456789]`) et `ALLOWED_REPOS` (exemple : `['owner/repo-test']`). Pour trouver ton identifiant sans service externe, lance le test de **Telegram Trigger**, envoie `/start` en privé au bot, puis lis `message.from.id` dans **Output**. Le trigger utilise le webhook HTTPS de n8n ; ne teste pas ce workflow tant qu'un autre workflow actif utilise le même bot.
+5. Teste le workflow complet et envoie `/new owner/repo-test | Ajouter un exemple de configuration à la documentation`. Le test complet crée une vraie issue et le bot te renvoie son lien. Après vérification, enregistre et publie le workflow.
+
+Seul le texte de la demande est transmis au fournisseur d'IA, pas le contenu du dépôt ni les credentials GitHub ou Telegram. N'envoie aucune information confidentielle dans la commande. Le modèle rédige le titre et la description ; il ne choisit pas le dépôt et ne lance pas Copilot, n'ouvre pas de PR et ne déploie rien.
+
+Tests locaux sans API ni credentials (PowerShell) : `node --test n8n\tests\telegram-github-freellmapi.test.cjs`.

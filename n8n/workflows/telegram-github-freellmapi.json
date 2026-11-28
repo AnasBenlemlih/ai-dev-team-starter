@@ -1,0 +1,190 @@
+{
+  "name": "Telegram + FreeLLMAPI + GitHub Issues",
+  "nodes": [
+    {
+      "parameters": {
+        "updates": ["message"],
+        "additionalFields": {}
+      },
+      "id": "52110f25-047f-45ad-a940-c27cec40e85e",
+      "name": "Telegram Trigger",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.4,
+      "position": [240, 320],
+      "webhookId": "f927d3ce-91e3-48a5-b014-bb79656e3efc"
+    },
+    {
+      "parameters": {
+        "jsCode": "const ALLOWED_TELEGRAM_USER_IDS = [];\nconst ALLOWED_REPOS = [];\nconst MODEL_ID = 'auto';\n\nconst message = $input.first().json.message;\nconst senderId = message?.from?.id;\nconst chatId = message?.chat?.id;\nif (message?.chat?.type !== 'private' || !Number.isSafeInteger(senderId) || chatId !== senderId || !ALLOWED_TELEGRAM_USER_IDS.includes(senderId)) {\n  return [];\n}\n\nconst help = 'Format : /new OWNER/REPO | Décris la tâche';\nconst text = typeof message.text === 'string' ? message.text.trim() : '';\nconst reply = (replyText) => [{ json: { chatId, submit: false, replyText } }];\nconst match = text.match(/^\\/new[ \\t]+([a-z0-9][a-z0-9-]{0,38}\\/[a-z0-9_.-]{1,100})[ \\t]*\\|([\\s\\S]+)$/i);\nif (!match || !match[2].trim()) return reply(help);\n\nconst repo = match[1];\nif (!ALLOWED_REPOS.some(allowed => allowed.toLowerCase() === repo.toLowerCase())) {\n  return reply('Ce dépôt ne fait pas partie des dépôts autorisés.');\n}\nconst request = match[2].trim();\nif (request.length > 2000) return reply('Réduis ta demande à 2 000 caractères maximum.');\n\nreturn [{ json: { chatId, repo, request, modelId: MODEL_ID, submit: true } }];"
+      },
+      "id": "228a718a-e28e-43f9-8a26-4405be9a87fa",
+      "name": "Configurer et filtrer",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 320],
+      "notesInFlow": true,
+      "notes": "Renseigne ton identifiant Telegram numérique (message.from.id) et le dépôt au format OWNER/REPO dans les deux listes. Tant qu'elles sont vides, aucune issue ne peut être créée."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "typeValidation": "strict", "version": 2 },
+          "conditions": [
+            {
+              "id": "032088cc-de5f-4b24-a7c2-62e594ab73e2",
+              "leftValue": "={{ $json.submit }}",
+              "operator": { "type": "boolean", "operation": "true", "singleValue": true }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "f1b1c6b8-cef6-4220-a435-7171dc4c247d",
+      "name": "Commande autorisee ?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [680, 320]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:3001/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { model: $json.modelId, stream: false, max_tokens: 1500, messages: [ { role: 'system', content: 'Reformule la demande en une issue GitHub dans la langue de la demande. Renvoie uniquement un objet JSON avec deux champs texte : title (120 caractères maximum, une seule ligne) et body (description Markdown concise, 6 000 caractères maximum). Ne présente pas des hypothèses comme des faits. Ne propose pas de mention @ ni ne recopie de secret.' }, { role: 'user', content: $json.request } ] } }}",
+        "options": {
+          "timeout": 60000,
+          "redirect": { "redirect": { "followRedirects": false } },
+          "response": { "response": { "fullResponse": true, "neverError": true, "responseFormat": "json" } }
+        }
+      },
+      "id": "371f2178-f164-460c-b393-9cccf2e2f024",
+      "name": "Formater avec FreeLLMAPI",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [900, 200],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const { chatId, repo } = $('Configurer et filtrer').first().json;\nconst response = $input.first().json;\nconst fail = (replyText) => [{ json: { chatId, ready: false, replyText } }];\nconst status = response.statusCode;\nif (status !== 200) {\n  const detail = Number.isInteger(status) ? ` (HTTP ${status})` : '';\n  return fail(`FreeLLMAPI n'a pas répondu correctement${detail}. Vérifie sa clé unifiée et la disponibilité d'un modèle. Aucune issue créée.`);\n}\n\nconst choice = response.body?.choices?.[0];\nconst content = choice?.message?.content;\nconst invalid = 'FreeLLMAPI a renvoyé un brouillon invalide. Réessaie ou choisis un autre modèle. Aucune issue créée.';\nif (typeof content !== 'string' || choice.finish_reason === 'length') return fail(invalid);\n\nconst output = content.trim();\nconst fence = output.match(/^```(?:json)?[ \\t]*\\r?\\n([\\s\\S]*?)\\r?\\n```$/i);\nlet draft;\ntry {\n  draft = JSON.parse(fence ? fence[1] : output);\n} catch (error) {\n  if (!(error instanceof SyntaxError)) throw error;\n  return fail(invalid);\n}\nconst title = typeof draft?.title === 'string' ? draft.title.trim() : '';\nconst body = typeof draft?.body === 'string' ? draft.body.trim() : '';\nif (!title || title.length > 120 || /[\\r\\n]/.test(title) || !body || body.length > 6000) return fail(invalid);\n\nreturn [{ json: { chatId, repo, title, body, ready: true } }];"
+      },
+      "id": "b9c9b791-e4c6-40ff-8718-c8484d9776a9",
+      "name": "Verifier le brouillon",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1120, 200]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "typeValidation": "strict", "version": 2 },
+          "conditions": [
+            {
+              "id": "3fc8a385-a0d7-4e31-b23e-229d7d2a03e7",
+              "leftValue": "={{ $json.ready }}",
+              "operator": { "type": "boolean", "operation": "true", "singleValue": true }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "593c9882-bce7-4235-9851-b87ae542d675",
+      "name": "Brouillon valide ?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [1340, 200]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://api.github.com/repos/' + $json.repo.split('/').map(encodeURIComponent).join('/') + '/issues' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Accept", "value": "application/vnd.github+json" },
+            { "name": "X-GitHub-Api-Version", "value": "2022-11-28" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { title: $json.title, body: $json.body } }}",
+        "options": {
+          "timeout": 15000,
+          "redirect": { "redirect": { "followRedirects": false } },
+          "response": { "response": { "fullResponse": true, "neverError": true, "responseFormat": "json" } }
+        }
+      },
+      "id": "d4573d24-c0ed-46fc-9fc9-d475d03d83fb",
+      "name": "Creer une issue GitHub",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1560, 100],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const { chatId, repo } = $('Configurer et filtrer').first().json;\nconst response = $input.first().json;\nconst status = response.statusCode;\nconst number = response.body?.number;\nlet replyText;\nif (status === 201 && Number.isSafeInteger(number) && number > 0) {\n  replyText = `Issue créée : ${repo}#${number}\\nhttps://github.com/${repo}/issues/${number}`;\n} else if (Number.isInteger(status) && status >= 400 && status < 500) {\n  replyText = `GitHub a refusé la création (HTTP ${status}). Vérifie le dépôt et les droits de ton credential GitHub.`;\n} else {\n  replyText = 'GitHub n’a pas confirmé la création. Vérifie la liste des issues avant de réessayer.';\n}\nreturn [{ json: { chatId, replyText } }];"
+      },
+      "id": "7ef7a2dc-2784-4d82-bcd2-479601b9e8d0",
+      "name": "Verifier la creation",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1780, 100]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ $json.replyText }}",
+        "additionalFields": { "appendAttribution": false }
+      },
+      "id": "dbb1da82-1bca-47bc-92b8-3bbc2db28242",
+      "name": "Repondre sur Telegram",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [2000, 320]
+    }
+  ],
+  "connections": {
+    "Telegram Trigger": {
+      "main": [[{ "node": "Configurer et filtrer", "type": "main", "index": 0 }]]
+    },
+    "Configurer et filtrer": {
+      "main": [[{ "node": "Commande autorisee ?", "type": "main", "index": 0 }]]
+    },
+    "Commande autorisee ?": {
+      "main": [
+        [{ "node": "Formater avec FreeLLMAPI", "type": "main", "index": 0 }],
+        [{ "node": "Repondre sur Telegram", "type": "main", "index": 0 }]
+      ]
+    },
+    "Formater avec FreeLLMAPI": {
+      "main": [[{ "node": "Verifier le brouillon", "type": "main", "index": 0 }]]
+    },
+    "Verifier le brouillon": {
+      "main": [[{ "node": "Brouillon valide ?", "type": "main", "index": 0 }]]
+    },
+    "Brouillon valide ?": {
+      "main": [
+        [{ "node": "Creer une issue GitHub", "type": "main", "index": 0 }],
+        [{ "node": "Repondre sur Telegram", "type": "main", "index": 0 }]
+      ]
+    },
+    "Creer une issue GitHub": {
+      "main": [[{ "node": "Verifier la creation", "type": "main", "index": 0 }]]
+    },
+    "Verifier la creation": {
+      "main": [[{ "node": "Repondre sur Telegram", "type": "main", "index": 0 }]]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
